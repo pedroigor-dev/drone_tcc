@@ -44,6 +44,15 @@ def load_model(path: Path) -> tuple[Any, str]:
         return _model_cache[key], device
 
 
+_clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
+
+def preprocess_frame(frame: np.ndarray) -> np.ndarray:
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    enhanced = cv2.GaussianBlur(_clahe.apply(gray), (3, 3), 0)
+    return cv2.cvtColor(enhanced, cv2.COLOR_GRAY2BGR)
+
+
 @dataclass
 class EdgeConfig:
     source: str
@@ -55,6 +64,7 @@ class EdgeConfig:
     hfov_deg: float = 62.0
     record: bool = True
     loop: bool = False
+    clahe: bool = True
     settings: dict[str, Any] = field(default_factory=dict)
 
 
@@ -157,7 +167,8 @@ class EdgeWorker:
                 self.store.update_mosaic(self.mosaic.revision, self.mosaic.extent)
 
             started = time.perf_counter()
-            result = model.predict(frame, imgsz=self.config.image_size, conf=self.config.confidence, iou=self.config.iou, classes=positive, device=self.device, verbose=False)[0]
+            model_input = preprocess_frame(frame) if self.config.clahe else frame
+            result = model.predict(model_input, imgsz=self.config.image_size, conf=self.config.confidence, iou=self.config.iou, classes=positive, device=self.device, verbose=False)[0]
             latency_ms = (time.perf_counter() - started) * 1000
             processed += 1
             window_frames += 1

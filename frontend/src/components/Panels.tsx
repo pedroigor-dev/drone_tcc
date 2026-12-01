@@ -109,7 +109,7 @@ export function Timeline({ duration, time, onSeek, playing, onToggle, detections
 }
 
 const SETTINGS_KEY = 'aegis.settings'
-const DEFAULT_SETTINGS: StartSettings = { source: '192.168.1.33', confidence: 0.03, iou: 0.45, distanceM: 0.6, hfovDeg: 62, record: true, loop: false }
+const DEFAULT_SETTINGS: StartSettings = { source: '192.168.1.33', confidence: 0.03, iou: 0.45, distanceM: 0.6, hfovDeg: 62, record: true, loop: false, clahe: true }
 
 function loadSettings(): StartSettings {
   try {
@@ -155,6 +155,7 @@ export function ControlSheet({ open, onClose, status, online, busy, error, onSta
         <label className="field"><span>FOV horizontal (°)</span><input type="number" min={20} max={160} step={1} value={settings.hfovDeg} onChange={(e) => update('hfovDeg', Number(e.target.value))} disabled={running} /></label>
       </div>
       <p className="hint">Cada frame cobre ≈ {(footprintW * 100).toFixed(0)} × {(footprintW * 75).toFixed(0)} cm da parede. Esse valor define a escala do mosaico e das medidas.</p>
+      <label className="toggle"><input type="checkbox" checked={settings.clahe} onChange={(e) => update('clahe', e.target.checked)} disabled={running} /><span>Pré-processamento CLAHE antes do YOLO</span></label>
       <label className="toggle"><input type="checkbox" checked={settings.record} onChange={(e) => update('record', e.target.checked)} disabled={running} /><span>Gravar vídeo bruto da missão</span></label>
       <label className="toggle"><input type="checkbox" checked={settings.loop} onChange={(e) => update('loop', e.target.checked)} disabled={running} /><span>Repetir arquivo de vídeo</span></label>
       {(error || status?.error) && <div className="notice error">{error ?? status?.error}</div>}

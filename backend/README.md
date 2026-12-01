@@ -69,11 +69,18 @@ Para comparar missões, decole sempre do mesmo ponto de referência, porque a po
 
 `narrator.py` gera um laudo em texto a partir **apenas** das medições calculadas. A ordem de escolha é:
 
-1. **Ollama local**, se estiver rodando em `127.0.0.1:11434`. Usa o modelo em `AEGIS_OLLAMA_MODEL` ou o primeiro instalado. Exemplo: `ollama pull llama3.2`.
+1. **Ollama local**, se estiver rodando em `127.0.0.1:11434`. Usa o modelo em `AEGIS_OLLAMA_MODEL` ou, na falta dele, prefere Qwen 2.5, depois Llama 3, Gemma e Mistral. Recomendado: `ollama pull qwen2.5:7b` (≈ 4,7 GB). Em máquinas mais fracas: `ollama pull llama3.2:3b`.
 2. **Hugging Face**, se a variável `HF_TOKEN` existir. O modelo padrão é `meta-llama/Llama-3.1-8B-Instruct` e pode ser trocado em `AEGIS_HF_MODEL`.
 3. **Modelo de regras local**, sem internet.
 
 `AEGIS_LLM=off` força o modo por regras.
+
+## Relatório imersivo
+
+- **Tour guiado** (botão na cena 3D): percorre as ocorrências da mais crítica para a menos crítica. A câmera voa até cada fissura, a evidência aparece com zoom lento sobre a caixa da detecção e a narração surge como legenda digitada. Dá para pausar, voltar, avançar e encerrar.
+- **Perguntar** (aba do Assistente): perguntas em texto, como "qual é a fissura mais grave?" ou "me fala da CRK-003". A resposta cita a ocorrência e a câmera vai até ela.
+
+O texto base é montado pelo frontend com as medições. A IA só reescreve esse texto (`POST /api/narrate`) ou responde com os dados compactos das ocorrências (`POST /api/ask`), sem inventar números. As respostas são enviadas em streaming. Sem backend ou sem modelo, tudo funciona com o modelo de regras.
 
 ## Modelo
 

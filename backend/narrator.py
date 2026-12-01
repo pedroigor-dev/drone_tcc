@@ -30,6 +30,16 @@ def _ollama_models() -> list[str]:
     return [item["name"] for item in response.json().get("models", [])]
 
 
+def choose_model(models: list[str]) -> str:
+    if OLLAMA_MODEL and OLLAMA_MODEL in models:
+        return OLLAMA_MODEL
+    for prefix in ("qwen2.5", "qwen", "llama3", "gemma", "mistral"):
+        match = next((name for name in models if name.startswith(prefix)), None)
+        if match:
+            return match
+    return models[0] if models else ""
+
+
 def provider() -> dict[str, Any]:
     if time.monotonic() - _cache["at"] < 15 and _cache["value"]:
         return _cache["value"]
@@ -37,7 +47,7 @@ def provider() -> dict[str, Any]:
     if os.getenv("AEGIS_LLM", "auto") != "off":
         try:
             models = _ollama_models()
-            chosen = OLLAMA_MODEL if OLLAMA_MODEL in models else (models[0] if models else "")
+            chosen = choose_model(models)
             if chosen:
                 value = {"provider": "ollama", "model": chosen, "available": True}
         except (requests.RequestException, ValueError):
@@ -146,3 +156,81 @@ def stream_report(detection: dict[str, Any], mission: dict[str, Any] | None) -> 
     except (requests.RequestException, ValueError, KeyError):
         if not produced:
             yield rules_report(data)
+
+
+NARRATION_PROMPT = (
+    "Você é o narrador do tour guiado de uma inspeção de fachada feita por drone. "
+    "Reescreva o TEXTO_BASE como uma narração falada, em português do Brasil, em texto corrido, entre 40 e 75 palavras, "
+    "num tom calmo de documentário técnico, como quem conduz o espectador pela parede. "
+    "Mantenha exatamente todos os números, unidades, códigos de ocorrência e classificações do TEXTO_BASE. "
+    "Não acrescente nenhum dado, causa, norma ou recomendação que não esteja no TEXTO_BASE ou nos DADOS. "
+    "Não use listas, markdown, emojis nem aspas."
+)
+
+ASK_PROMPT = (
+    "Você é o assistente de um sistema de inspeção de fachadas por drone. Responda à PERGUNTA do usuário em português do Brasil, "
+    "em no máximo 70 palavras, em texto corrido, usando SOMENTE as OCORRENCIAS fornecidas em JSON. "
+    "Nunca invente números, causas, normas ou ocorrências. Se a pergunta não puder ser respondida com os dados, diga isso. "
+    "Lembre que o risco é um índice indicativo e que a confirmação exige vistoria de um engenheiro quando for relevante. "
+    "Se a resposta tratar principalmente de uma ocorrência específica, termine com a marcação [[FOCO:CODIGO]], por exemplo [[FOCO:CRK-001]]. "
+    "Não use listas nem markdown."
+)
+
+
+def _chat_stream(messages: list[dict[str, str]], max_tokens: int = 300) -> Iterator[str]:
+    active = provider()
+    if active["provider"] == "ollama":
+        payload = {"model": active["model"], "stream": True, "options": {"temperature": 0.2, "num_predict": max_tokens}, "messages": messages}
+        with requests.post(f"{OLLAMA_URL}/api/chat", json=payload, stream=True, timeout=(2, 120)) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if line:
+                    text = json.loads(line).get("message", {}).get("content", "")
+                    if text:
+                        yield text
+        return
+    payload = {"model": HF_MODEL, "stream": True, "temperature": 0.2, "max_tokens": max_tokens, "messages": messages}
+    with requests.post(HF_URL, json=payload, headers={"Authorization": f"Bearer {HF_TOKEN}"}, stream=True, timeout=(4, 120)) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if not line.startswith(b"data:"):
+                continue
+            body = line[5:].strip()
+            if body == b"[DONE]":
+                break
+            delta = json.loads(body)["choices"][0].get("delta", {}).get("content")
+            if delta:
+                yield delta
+
+
+def _with_fallback(messages: list[dict[str, str]], fallback: str, max_tokens: int) -> Iterator[str]:
+    if provider()["provider"] == "regras":
+        yield fallback
+        return
+    produced = False
+    try:
+        for text in _chat_stream(messages, max_tokens):
+            produced = True
+            yield text
+    except (requests.RequestException, ValueError, KeyError):
+        if not produced:
+            yield fallback
+
+
+def stream_narration(payload: dict[str, Any]) -> Iterator[str]:
+    base = str(payload.get("baseText") or "").strip()
+    if not base:
+        return iter(())
+    data = {"etapa": payload.get("kind"), "missao": (payload.get("mission") or {}).get("id"), "ocorrencia": payload.get("detection"), "TEXTO_BASE": base}
+    messages = [{"role": "system", "content": NARRATION_PROMPT}, {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+    return _with_fallback(messages, base, 220)
+
+
+def stream_answer(payload: dict[str, Any]) -> Iterator[str]:
+    fallback = payload.get("fallback") or {}
+    fallback_text = str(fallback.get("text") or "Não consegui responder com os dados desta missão.")
+    if fallback.get("focusId"):
+        fallback_text += f" [[FOCO:{fallback['focusId']}]]"
+    data = {"PERGUNTA": str(payload.get("question", ""))[:400], "missao": (payload.get("mission") or {}).get("id"), "OCORRENCIAS": payload.get("detections") or []}
+    messages = [{"role": "system", "content": ASK_PROMPT}, {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
+    return _with_fallback(messages, fallback_text, 260)

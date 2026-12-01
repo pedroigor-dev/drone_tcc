@@ -32,6 +32,7 @@ class StartRequest(BaseModel):
     hfovDeg: float = Field(default=62.0, gt=10, lt=170)
     record: bool = True
     loop: bool = False
+    clahe: bool = True
 
 
 class ReportRequest(BaseModel):
@@ -39,6 +40,20 @@ class ReportRequest(BaseModel):
     detectionId: str | None = None
     detection: dict[str, Any] | None = None
     mission: dict[str, Any] | None = None
+
+
+class NarrateRequest(BaseModel):
+    kind: str = Field(pattern="^(intro|detection|closing)$")
+    baseText: str = Field(min_length=1, max_length=4000)
+    detection: dict[str, Any] | None = None
+    mission: dict[str, Any] | None = None
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=400)
+    detections: list[dict[str, Any]] = Field(default_factory=list, max_length=200)
+    mission: dict[str, Any] | None = None
+    fallback: dict[str, Any] | None = None
 
 
 class StatusRequest(BaseModel):
@@ -100,6 +115,7 @@ def start_stream(request: StartRequest) -> dict[str, Any]:
             hfov_deg=request.hfovDeg,
             record=request.record,
             loop=request.loop,
+            clahe=request.clahe,
             settings=request.model_dump(),
         ),
         store,
@@ -173,6 +189,16 @@ def detection_report(request: ReportRequest) -> StreamingResponse:
     if not detection or "position" not in detection:
         raise HTTPException(404, "Ocorrência não encontrada")
     return StreamingResponse(narrator.stream_report(detection, mission), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store", "X-Assistant": narrator.provider()["provider"]})
+
+
+@app.post("/api/narrate")
+def narrate(request: NarrateRequest) -> StreamingResponse:
+    return StreamingResponse(narrator.stream_narration(request.model_dump()), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store", "X-Assistant": narrator.provider()["provider"]})
+
+
+@app.post("/api/ask")
+def ask(request: AskRequest) -> StreamingResponse:
+    return StreamingResponse(narrator.stream_answer(request.model_dump()), media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store", "X-Assistant": narrator.provider()["provider"]})
 
 
 @app.get("/api/missions")

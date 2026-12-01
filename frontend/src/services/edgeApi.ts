@@ -1,5 +1,20 @@
 import type { AssistantInfo, Detection, DetectionStatus, EdgeStatus, MissionData, MissionInfo, MissionSummary, StartSettings } from '../types'
 
+async function streamText(url: string, body: unknown, onChunk: (text: string) => void, signal: AbortSignal) {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+  if (!response.ok || !response.body) throw new Error(`Erro ${response.status}`)
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    text += decoder.decode(value, { stream: true })
+    onChunk(text)
+  }
+  return text
+}
+
 async function request<T>(url: string, init?: RequestInit & { timeout?: number }): Promise<T> {
   const response = await fetch(url, {
     ...init,
@@ -53,6 +68,8 @@ export const edgeApi = {
     }
     return text
   },
+  narrate: (body: { kind: string; baseText: string; detection?: unknown; mission?: MissionInfo | null }, onChunk: (text: string) => void, signal: AbortSignal) => streamText('/api/narrate', body, onChunk, signal),
+  ask: (body: { question: string; detections: unknown[]; mission?: MissionInfo | null; fallback?: { text: string; focusId: string | null } }, onChunk: (text: string) => void, signal: AbortSignal) => streamText('/api/ask', body, onChunk, signal),
   socketUrl: () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/inspection`,
   liveFeedUrl: (missionId: string | null) => `/api/live.mjpg?m=${missionId ?? ''}`,
 }

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 
 export function useTypewriter(target: string, enabled = true, charsPerSecond = 70) {
-  const [count, setCount] = useState(enabled ? 0 : target.length)
-  const countRef = useRef(count)
+  const [shown, setShown] = useState({ count: enabled ? 0 : target.length, target })
+  const countRef = useRef(shown.count)
   const previous = useRef(target)
 
   useEffect(() => {
+    const setCount = (count: number) => setShown({ count, target })
     if (!target.startsWith(previous.current.slice(0, countRef.current))) countRef.current = 0
     previous.current = target
     if (!enabled) {
@@ -32,5 +33,6 @@ export function useTypewriter(target: string, enabled = true, charsPerSecond = 7
     return () => cancelAnimationFrame(frame)
   }, [target, enabled, charsPerSecond])
 
-  return { text: target.slice(0, count), typing: count < target.length }
+  const visible = target.startsWith(shown.target.slice(0, shown.count)) ? Math.min(shown.count, target.length) : 0
+  return { text: target.slice(0, visible), typing: visible < target.length }
 }

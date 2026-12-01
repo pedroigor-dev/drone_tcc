@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, FileText, RotateCcw, Sparkles, Square } from 'lucide-react'
+import { ArrowUp, Bot, Crosshair, FileText, MessageSquare, NotebookText, RotateCcw, Sparkles, Square } from 'lucide-react'
 import { useTypewriter } from '../hooks/useTypewriter'
 import { edgeApi } from '../services/edgeApi'
 import { formatTime } from '../utils/format'
 import { categoryLabel, num, rulesReport } from '../utils/report'
+import { compactDetections, rulesAnswer, splitFocus } from '../utils/tour'
 import type { AssistantInfo, Detection, EdgeStatus, MissionData } from '../types'
 
 type Entry = { key: string; t: number; text: string; tone?: 'alert' | 'info' | 'done' }
@@ -34,7 +35,80 @@ function DiaryLine({ entry, animate }: { entry: Entry; animate: boolean }) {
   return <li className={`diary-line ${entry.tone ?? ''}`}><time>{formatTime(entry.t)}</time><p>{text}{typing && <i className="caret" />}</p></li>
 }
 
-export function AssistantPanel({ data, status, time, following, selected, online }: { data: MissionData; status: EdgeStatus | null; time: number; following: boolean; selected: Detection | null; online: boolean }) {
+type ChatMessage = { id: number; role: 'user' | 'ai'; text: string; focusId?: string | null; done?: boolean }
+
+const SUGGESTIONS = ['Qual é a fissura mais grave?', 'Qual está mais estável?', 'Alguma cresceu desde o último voo?', 'Resumo da missão']
+
+function AiBubble({ message, animate, onFocus }: { message: ChatMessage; animate: boolean; onFocus: (id: string) => void }) {
+  const { text, typing } = useTypewriter(message.text, animate, 60)
+  return <div className="chat-msg ai">
+    <p>{text}{(typing || !message.done) && <i className="caret" />}</p>
+    {message.done && message.focusId && !typing && <button className="chat-goto" onClick={() => onFocus(message.focusId!)}><Crosshair size={12} /> Câmera na {message.focusId}</button>}
+  </div>
+}
+
+function ChatBox({ data, online, onFocus, providerLabel }: { data: MissionData; online: boolean; onFocus: (id: string) => void; providerLabel: string }) {
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [input, setInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const listRef = useRef<HTMLDivElement>(null)
+  const abort = useRef<AbortController | null>(null)
+  const counter = useRef(0)
+  const missionId = data.mission?.id
+
+  useEffect(() => { setMessages([]); abort.current?.abort() }, [missionId])
+  useEffect(() => () => abort.current?.abort(), [])
+  useEffect(() => { listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' }) }, [messages])
+
+  const send = async (question: string) => {
+    const q = question.trim()
+    if (!q || busy) return
+    setInput('')
+    setBusy(true)
+    const aiId = ++counter.current
+    setMessages((m) => [...m, { id: ++counter.current, role: 'user', text: q, done: true }, { id: aiId, role: 'ai', text: '' }])
+    const fallback = rulesAnswer(q, data)
+    const update = (raw: string, done = false) => {
+      const parsed = splitFocus(raw)
+      setMessages((m) => m.map((msg) => msg.id === aiId ? { ...msg, text: parsed.text, focusId: parsed.focusId, done } : msg))
+      return parsed
+    }
+    let final = { text: fallback.text, focusId: fallback.focusId }
+    if (online) {
+      const controller = new AbortController()
+      abort.current = controller
+      try {
+        const raw = await edgeApi.ask({ question: q, detections: compactDetections(data.detections), mission: data.mission, fallback }, (t) => update(t), controller.signal)
+        final = splitFocus(raw)
+        if (!final.text) final = { text: fallback.text, focusId: fallback.focusId }
+      } catch {
+        if (controller.signal.aborted) { setBusy(false); return }
+      }
+    }
+    update(final.text + (final.focusId ? ` [[FOCO:${final.focusId}]]` : ''), true)
+    if (final.focusId && data.detections.some((d) => d.id === final.focusId)) onFocus(final.focusId)
+    setBusy(false)
+  }
+
+  const lastAi = [...messages].reverse().find((m) => m.role === 'ai')?.id
+  return <div className="chat">
+    <div className="chat-head"><span>Pergunte sobre a inspeção</span><b>{providerLabel}</b></div>
+    <div className="chat-list" ref={listRef}>
+      {!messages.length && <p className="chat-empty">Pergunte em linguagem natural. A resposta usa apenas as medições desta missão e a câmera vai até a ocorrência citada.</p>}
+      {messages.map((m) => m.role === 'user'
+        ? <div key={m.id} className="chat-msg user"><p>{m.text}</p></div>
+        : <AiBubble key={m.id} message={m} animate={m.id === lastAi} onFocus={onFocus} />)}
+    </div>
+    {!messages.length && <div className="chat-suggest">{SUGGESTIONS.map((s) => <button key={s} onClick={() => send(s)} disabled={busy || !data.detections.length}>{s}</button>)}</div>}
+    <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(input) }}>
+      <input value={input} onChange={(e) => setInput(e.target.value)} placeholder={data.detections.length ? 'Pergunte algo sobre as fissuras…' : 'Sem ocorrências nesta missão'} disabled={busy || !data.detections.length} maxLength={400} />
+      <button type="submit" disabled={busy || !input.trim()} aria-label="Enviar"><ArrowUp size={15} /></button>
+    </form>
+  </div>
+}
+
+export function AssistantPanel({ data, status, time, following, selected, online, onFocus }: { data: MissionData; status: EdgeStatus | null; time: number; following: boolean; selected: Detection | null; online: boolean; onFocus: (id: string) => void }) {
+  const [tab, setTab] = useState<'chat' | 'report' | 'diary'>('chat')
   const [info, setInfo] = useState<AssistantInfo | null>(null)
   const [report, setReport] = useState('')
   const [reportFor, setReportFor] = useState<string | null>(null)
@@ -82,7 +156,13 @@ export function AssistantPanel({ data, status, time, following, selected, online
   const showReport = reportFor === reportKey && report
 
   return <div className="assistant">
-    <section className="assistant-block report-block">
+    <div className="assistant-tabs">
+      <button className={tab === 'chat' ? 'active' : ''} onClick={() => setTab('chat')}><MessageSquare size={13} /> Perguntar</button>
+      <button className={tab === 'report' ? 'active' : ''} onClick={() => setTab('report')}><FileText size={13} /> Laudo</button>
+      <button className={tab === 'diary' ? 'active' : ''} onClick={() => setTab('diary')}><NotebookText size={13} /> Diário <em>{entries.length}</em></button>
+    </div>
+    {tab === 'chat' && <ChatBox data={data} online={online} onFocus={onFocus} providerLabel={providerLabel} />}
+    {tab === 'report' && <section className="assistant-block report-block">
       <header><span><Sparkles size={14} /> Laudo da ocorrência</span><b className={`provider ${info?.provider ?? 'regras'}`}><Bot size={12} /> {providerLabel}</b></header>
       {selected ? <>
         <div className="report-target"><span className={`sev ${selected.severity}`} /><b>{selected.id}</b><small>{categoryLabel(selected)} · risco {selected.risk?.level ?? '—'}</small></div>
@@ -93,13 +173,13 @@ export function AssistantPanel({ data, status, time, following, selected, online
           {loading ? <button onClick={stop}><Square size={13} /> Parar</button> : <button className="primary" onClick={generate}>{showReport ? <><RotateCcw size={13} /> Gerar novamente</> : <><FileText size={13} /> Gerar laudo</>}</button>}
         </div>
       </> : <p className="muted-note">Selecione uma ocorrência para gerar o laudo.</p>}
-    </section>
-    <section className="assistant-block diary-block">
+    </section>}
+    {tab === 'diary' && <section className="assistant-block diary-block">
       <header><span><Bot size={14} /> Diário da missão</span><em>{entries.length}</em></header>
       <ol ref={listRef} className="diary">
         {!entries.length && <li className="muted-note">Os eventos da missão aparecem aqui em tempo real.</li>}
         {entries.map((entry) => <DiaryLine key={entry.key} entry={entry} animate={entry.key === lastKey} />)}
       </ol>
-    </section>
+    </section>}
   </div>
 }

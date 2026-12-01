@@ -131,6 +131,7 @@ export type StartSettings = {
   hfovDeg: number
   record: boolean
   loop: boolean
+  clahe: boolean
 }
 
 export type ViewSource = { kind: 'live' } | { kind: 'demo' } | { kind: 'archive'; id: string }

@@ -1,10 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Box, ChevronDown, Sparkles, Crosshair, Focus, Grid3x3, Layers3, Maximize2, Radio, Route, ScanLine, Square, Video } from 'lucide-react'
+import { Box, ChevronDown, Sparkles, Crosshair, Focus, Grid3x3, Layers3, Maximize2, Clapperboard, Radio, Route, ScanLine, Square, Video } from 'lucide-react'
 import { useEdge } from './hooks/useEdge'
 import { loadDemo, fallbackDemo } from './data/demoMission'
 import { edgeApi } from './services/edgeApi'
 import { CameraFeed, ControlSheet, DetailPanel, EventList, Timeline } from './components/Panels'
 import { AssistantPanel } from './components/Assistant'
+import { TourOverlay } from './components/TourOverlay'
+import { useTour } from './hooks/useTour'
 import { formatTime } from './utils/format'
 import type { CameraView } from './components/InspectionScene'
 import type { Detection, DetectionStatus, LayerState, MissionData, MissionSummary, Vector2, ViewSource } from './types'
@@ -95,6 +97,18 @@ export default function App() {
     return () => cancelAnimationFrame(frame)
   }, [playing, speed, data.duration])
 
+  const focusDetection = useCallback((detectionId: string | null) => {
+    lastInteraction.current = performance.now()
+    setSelectedId(detectionId)
+    setView('inspection')
+    if (!following) setTime(data.duration)
+    setFitKey((k) => k + 1)
+  }, [following, data.duration])
+
+  const tour = useTour(data, edge.connection === 'online', focusDetection)
+  const stopTour = tour.stop
+  useEffect(() => { stopTour() }, [source, stopTour])
+
   const select = (detection: Detection) => {
     lastInteraction.current = performance.now()
     setSelectedId(detection.id)
@@ -154,7 +168,7 @@ export default function App() {
         <EventList detections={data.detections} selected={selected} onSelect={select} time={currentTime} replay={!following} />
       </aside>
 
-      <section className="stage">
+      <section className={`stage ${tour.active ? 'touring' : ''}`}>
         <div className="stage-head">
           <div><strong>Gêmeo digital da superfície</strong><span>{data.mosaicUrl ? 'Mosaico real reconstruído a partir dos frames da câmera' : 'Evidências posicionadas sobre a parede'}</span></div>
         </div>
@@ -173,6 +187,7 @@ export default function App() {
             {([['inspection', 'Inspeção'], ['frontal', 'Frontal'], ['follow', 'Drone']] as [CameraView, string][]).map(([key, label]) => <button key={key} className={view === key ? 'active' : ''} onClick={() => { setView(key); setFitKey((k) => k + 1) }}>{label}</button>)}
           </div>
           <button className="tool" onClick={() => { setSelectedId(null); setFitKey((k) => k + 1) }} title="Enquadrar missão"><Focus size={15} /></button>
+          <button className={`tour-btn ${tour.active ? 'active' : ''}`} onClick={() => tour.active ? tour.stop() : tour.start()} disabled={!data.detections.length}><Clapperboard size={14} /> {tour.active ? 'Encerrar tour' : 'Tour guiado'}</button>
           <button className={`tool ${layersOpen ? 'active' : ''}`} onClick={() => setLayersOpen(!layersOpen)} title="Camadas"><Layers3 size={15} /></button>
         </div>
         {layersOpen && <div className="layers">
@@ -182,6 +197,7 @@ export default function App() {
             <i />
           </label>)}
         </div>}
+        <TourOverlay tour={tour} detection={selected} />
         <div className="scale-note">Distância de voo {distance.toFixed(2)} m · campo {Math.round(footprint[0] * 100)}×{Math.round(footprint[1] * 100)} cm</div>
       </section>
 
@@ -192,7 +208,7 @@ export default function App() {
         </div>
         {sideTab === 'detail'
           ? <DetailPanel detection={selected} onLocate={() => { setView('inspection'); setFitKey((k) => k + 1) }} onReview={review} canReview={canReview} />
-          : <aside className="card assistant-card"><AssistantPanel data={data} status={edge.status} time={currentTime} following={following} selected={selected} online={edge.connection === 'online'} /></aside>}
+          : <aside className="card assistant-card"><AssistantPanel data={data} status={edge.status} time={currentTime} following={following} selected={selected} online={edge.connection === 'online'} onFocus={focusDetection} /></aside>}
       </div>
     </div>
 
