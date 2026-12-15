@@ -10,7 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 root = Path(__file__).parent
 app = FastAPI(title="Aegis • YOLOv8")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET"])
+from demo_chat import router, SITE
+app.add_middleware(CORSMiddleware, allow_origins=[SITE], allow_methods=["GET","POST"])
+app.include_router(router)
 opts = ort.SessionOptions()
 opts.intra_op_num_threads = 1
 opts.enable_cpu_mem_arena = False
